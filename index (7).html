@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+<meta name="theme-color" content="#120c08" />
+<title>A Romper Chanchitos</title>
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="hud" class="hidden">
+  <div class="top">
+    <div class="chip" id="hLevel">Nivel 1</div>
+    <div class="chip timer" id="hTime">0:45</div>
+    <div class="chip" id="hCoins">💰 0</div>
+  </div>
+  <div class="bill">
+    <div class="billBar"><div id="billFill"></div><span id="billTxt">Cuenta $0 / $60</span></div>
+  </div>
+  <div id="combo"></div>
+  <div id="paidStamp">¡PAGADA!</div>
+  <div class="bottom">
+    <div class="stam"><div id="stamFill"></div><span id="stamTxt">Estamina 100/100</span></div>
+    <button id="btnPause" class="round" aria-label="Pausa">⏸</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<div id="menu" class="panel">
+  <div class="card">
+    <div class="logo">🐷🔨</div>
+    <h1>A Romper<br />Chanchitos</h1>
+    <p class="sub">Rompé las alcancías y pagá las cuentas antes de que se acabe el tiempo.</p>
+    <div class="stats" id="menuInfo"></div>
+    <button id="btnPlay" class="big green">Jugar</button>
+    <button id="btnShop" class="big">🛒 Tienda de mejoras</button>
+    <button id="btnMute" class="small">🔊 Sonido: sí</button>
+  </div>
+</div>
+
+<div id="shop" class="panel hidden">
+  <div class="card wide">
+    <h2>Tienda de mejoras</h2>
+    <div class="wallet" id="shopCoins">💰 0</div>
+    <div id="shopList"></div>
+    <button id="btnShopBack" class="big">Volver</button>
+  </div>
+</div>
+
+<div id="result" class="panel hidden">
+  <div class="card">
+    <h2 id="resTitle">¡Cuenta pagada!</h2>
+    <div class="stars" id="resStars">⭐⭐⭐</div>
+    <p id="resText"></p>
+    <div class="reward" id="resReward"></div>
+    <button id="btnNext" class="big green">Siguiente nivel</button>
+    <button id="btnRetry" class="big">Reintentar</button>
+    <button id="btnResShop" class="big">🛒 Tienda</button>
+  </div>
+</div>
+
+<div id="pause" class="panel hidden">
+  <div class="card">
+    <h2>Pausa</h2>
+    <button id="btnResume" class="big green">Seguir</button>
+    <button id="btnQuit" class="big">Salir al menú</button>
+  </div>
+</div>
+
+<script type="module" src="/main.js"></script>
+</body>
+</html>
