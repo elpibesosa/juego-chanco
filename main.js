@@ -2,27 +2,44 @@ import * as THREE from 'three';
 
 /* =========================================================
    A ROMPER CHANCHITOS  -  juego 3D para móviles (original)
+   v2: jefes, misiones, logros, martillos, escenarios
    ========================================================= */
 
 const $ = (s) => document.querySelector(s);
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
+const dateStr = (d = new Date()) => d.toLocaleDateString('en-CA');
 
 /* ---------------- Guardado ---------------- */
 const SAVE_KEY = 'chanchitos_save_v1';
-const defaultSave = { level: 1, coins: 0, best: 0, muted: false, up: { stamina: 0, regen: 0, power: 0, size: 0, value: 0 } };
+const defaultSave = {
+  level: 1, coins: 0, best: 0, muted: false,
+  up: { stamina: 0, regen: 0, power: 0, size: 0, value: 0 },
+  hammers: ['basico'], hammer: 'basico',
+  stars: {},
+  stats: { broken: 0, earned: 0, wins: 0, bosses: 0, maxCombo: 0, hits: 0, golds: 0 },
+  daily: null, claimedAch: {}, lastLogin: '', streak: 0,
+};
 function loadSave() {
   try {
     const s = JSON.parse(localStorage.getItem(SAVE_KEY));
-    if (s) return { ...defaultSave, ...s, up: { ...defaultSave.up, ...(s.up || {}) } };
+    if (s) {
+      return {
+        ...defaultSave, ...s,
+        up: { ...defaultSave.up, ...(s.up || {}) },
+        stats: { ...defaultSave.stats, ...(s.stats || {}) },
+        hammers: Array.isArray(s.hammers) && s.hammers.length ? s.hammers : ['basico'],
+        stars: s.stars || {}, claimedAch: s.claimedAch || {},
+      };
+    }
   } catch (e) { /* ignore */ }
   return JSON.parse(JSON.stringify(defaultSave));
 }
 let S = loadSave();
 function save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) { /* ignore */ } }
 
-/* ---------------- Mejoras ---------------- */
+/* ---------------- Mejoras y martillos ---------------- */
 const UPG = {
   stamina: { icon: '💪', name: 'Resistencia', desc: 'Más estamina máxima', base: 30, grow: 1.45, max: 20, val: (l) => `${100 + 15 * l}` },
   regen:   { icon: '🔋', name: 'Recuperación', desc: 'La estamina vuelve más rápido', base: 35, grow: 1.45, max: 20, val: (l) => `${(7 + 1.5 * l).toFixed(1)}/s` },
@@ -31,35 +48,74 @@ const UPG = {
   value:   { icon: '💰', name: 'Monedas+', desc: 'Cada chanchito da más dinero', base: 45, grow: 1.5, max: 20, val: (l) => `+${20 * l}%` },
 };
 const upCost = (k) => Math.round(UPG[k].base * Math.pow(UPG[k].grow, S.up[k]));
+
+const HAMMERS = {
+  basico: { name: 'Martillo clásico', cost: 0, desc: 'El de siempre', wood: 0xc98a3d, head: 0x6b6f77, shine: 0xd8dbe0, bonus: {} },
+  mazo:   { name: 'Mazo de carpintero', cost: 400, desc: '+0.12 de área de golpe', wood: 0x8a5a2b, head: 0x9b6a3a, shine: 0xc99a62, bonus: { radius: 0.12 }, hs: [1.3, 0.7, 0.62] },
+  hielo:  { name: 'Martillo de hielo', cost: 900, desc: 'Cada golpe gasta 2 de estamina menos', wood: 0x9fd8ff, head: 0x6fc3ff, shine: 0xffffff, bonus: { cost: -2 }, glow: 0x113355 },
+  dorado: { name: 'Martillo dorado', cost: 1600, desc: '+40% de dinero', wood: 0xffe08a, head: 0xffc12e, shine: 0xfff3c4, bonus: { coin: 0.4 }, glow: 0x442a00 },
+  rayo:   { name: 'Maza del trueno', cost: 3000, desc: '+1 de fuerza y +0.1 de área', wood: 0x4b3a7a, head: 0x7a4bff, shine: 0xe0d0ff, bonus: { power: 1, radius: 0.1 }, hs: [1.2, 0.65, 0.6], glow: 0x2a1566 },
+};
 function getStats() {
-  const u = S.up;
-  return { maxSt: 100 + 15 * u.stamina, regen: 7 + 1.5 * u.regen, power: 1 + 0.5 * u.power, radius: 0.85 + 0.08 * u.size, coinMult: 1 + 0.2 * u.value, cost: 10 };
+  const u = S.up, b = HAMMERS[S.hammer].bonus;
+  return {
+    maxSt: 100 + 15 * u.stamina,
+    regen: 7 + 1.5 * u.regen,
+    power: 1 + 0.5 * u.power + (b.power || 0),
+    radius: 0.85 + 0.08 * u.size + (b.radius || 0),
+    coinMult: 1 + 0.2 * u.value + (b.coin || 0),
+    cost: 10 + (b.cost || 0),
+  };
 }
 let ST = getStats();
 
-/* ---------------- Niveles ---------------- */
+/* ---------------- Escenarios y jefes ---------------- */
+const STAGES = [
+  { name: 'Oficina', tex: 'wood', bg: 0x120c08, floor: 0x1a110b, hemi: 0xffe8cc },
+  { name: 'Cocina', tex: 'tile', bg: 0x0e1520, floor: 0x1b2633, hemi: 0xe6f2ff },
+  { name: 'Taller', tex: 'concrete', bg: 0x111111, floor: 0x1d1d1f, hemi: 0xfff0d0 },
+  { name: 'Casino', tex: 'felt', bg: 0x1a0510, floor: 0x2a0a1a, hemi: 0xffd9e6 },
+];
+const stageIndex = (n) => Math.floor((n - 1) / 10) % STAGES.length;
+
+const BOSSES = [
+  { id: 'rey', name: 'Cerdo Rey', color: 0xffc83d, metal: true, acc: 'crown', scale: 2.6 },
+  { id: 'chef', name: 'Chef Panceta', color: 0xffd1dc, acc: 'chef', scale: 2.5 },
+  { id: 'banquero', name: 'Banquero Tragamonedas', color: 0x5fbf7a, acc: 'monocle', scale: 2.5 },
+  { id: 'mecha', name: 'Mecha-Chancho', color: 0x9aa3ad, metal: true, acc: 'antenna', scale: 2.7 },
+];
+
 function levelCfg(n) {
-  return {
+  const c = {
     n,
     bill: Math.round(45 * Math.pow(1.17, n - 1) + n * 15),
     time: Math.min(80, 45 + n * 2),
     maxPigs: Math.min(5 + Math.floor(n / 2), 14),
     valueMult: 1 + 0.08 * (n - 1),
     speedMult: Math.min(1.6, 0.9 + 0.03 * n),
+    isBoss: n % 5 === 0,
   };
+  if (c.isBoss) {
+    c.time = 75; c.maxPigs = 3; c.bill = 0;
+    c.boss = BOSSES[(n / 5 - 1) % BOSSES.length];
+    c.bossHp = Math.round(20 + n * 4);
+  }
+  return c;
 }
 
 /* Tipos de chanchito (todos originales, procedurales) */
 const TYPES = [
-  { id: 'rosa',     color: 0xf4a3b0, hp: 1, value: 5,   speed: 1.0, scale: 1.0, minLevel: 1,  w: 10 },
-  { id: 'celeste',  color: 0x8fd3f4, hp: 2, value: 12,  speed: 1.1, scale: 1.0, minLevel: 2,  w: 6, acc: 'bow' },
-  { id: 'verde',    color: 0x9be39b, hp: 2, value: 15,  speed: 1.4, scale: 1.0, minLevel: 3,  w: 6, acc: 'glasses' },
-  { id: 'naranja',  color: 0xffa94d, hp: 1, value: 20,  speed: 2.3, scale: 0.7, minLevel: 4,  w: 4 },
-  { id: 'violeta',  color: 0xc3a2f0, hp: 3, value: 25,  speed: 1.0, scale: 1.05, minLevel: 5, w: 4, acc: 'tophat' },
-  { id: 'fiesta',   color: 0xff8fd0, hp: 2, value: 30,  speed: 1.6, scale: 0.95, minLevel: 6, w: 3, acc: 'party' },
-  { id: 'dorado',   color: 0xffd24a, hp: 4, value: 60,  speed: 1.2, scale: 1.0, minLevel: 7,  w: 2, acc: 'crown', metal: true },
-  { id: 'gigante',  color: 0xf08080, hp: 8, value: 90,  speed: 0.6, scale: 1.6, minLevel: 9,  w: 2 },
-  { id: 'diamante', color: 0x9ff3ff, hp: 5, value: 150, speed: 1.8, scale: 1.0, minLevel: 12, w: 1, acc: 'crown', metal: true },
+  { id: 'rosa',     color: 0xf4a3b0, hp: 1, value: 5,   speed: 1.0, scale: 1.0,  minLevel: 1,  w: 10 },
+  { id: 'celeste',  color: 0x8fd3f4, hp: 2, value: 12,  speed: 1.1, scale: 1.0,  minLevel: 2,  w: 6, acc: 'bow' },
+  { id: 'energia',  color: 0xfff176, hp: 1, value: 10,  speed: 1.2, scale: 0.9,  minLevel: 3,  w: 1.6, acc: 'halo', special: 'energy' },
+  { id: 'verde',    color: 0x9be39b, hp: 2, value: 15,  speed: 1.4, scale: 1.0,  minLevel: 3,  w: 6, acc: 'glasses' },
+  { id: 'naranja',  color: 0xffa94d, hp: 1, value: 20,  speed: 2.3, scale: 0.7,  minLevel: 4,  w: 4 },
+  { id: 'violeta',  color: 0xc3a2f0, hp: 3, value: 25,  speed: 1.0, scale: 1.05, minLevel: 5,  w: 4, acc: 'tophat' },
+  { id: 'fiesta',   color: 0xff8fd0, hp: 2, value: 30,  speed: 1.6, scale: 0.95, minLevel: 6,  w: 3, acc: 'party' },
+  { id: 'dorado',   color: 0xffd24a, hp: 4, value: 60,  speed: 1.2, scale: 1.0,  minLevel: 7,  w: 2, acc: 'crown', metal: true },
+  { id: 'bomba',    color: 0x3a3a3a, hp: 1, value: 35,  speed: 1.3, scale: 1.0,  minLevel: 8,  w: 2, acc: 'fuse', special: 'bomb' },
+  { id: 'gigante',  color: 0xf08080, hp: 8, value: 90,  speed: 0.6, scale: 1.6,  minLevel: 9,  w: 2 },
+  { id: 'diamante', color: 0x9ff3ff, hp: 5, value: 150, speed: 1.8, scale: 1.0,  minLevel: 12, w: 1, acc: 'crown', metal: true },
 ];
 function pickType(n) {
   const el = TYPES.filter((t) => t.minLevel <= n);
@@ -67,6 +123,67 @@ function pickType(n) {
   let r = Math.random() * tot;
   for (const t of el) { r -= t.w; if (r <= 0) return t; }
   return el[0];
+}
+const isGold = (t) => t.id === 'dorado' || t.id === 'diamante';
+
+/* ---------------- Misiones y logros ---------------- */
+const MISSIONS = [
+  { id: 'break', metric: 'broken', text: (n) => `Rompé ${n} chanchitos`, tiers: [[15, 40], [30, 80], [60, 140]] },
+  { id: 'earn', metric: 'earned', text: (n) => `Juntá $${n} en total`, tiers: [[200, 40], [600, 90], [1500, 170]] },
+  { id: 'combo', metric: 'maxCombo', max: true, text: (n) => `Lográ un combo de x${n}`, tiers: [[3, 40], [5, 80], [7, 140]] },
+  { id: 'wins', metric: 'wins', text: (n) => `Ganá ${n} nivel${n > 1 ? 'es' : ''}`, tiers: [[1, 40], [3, 90], [5, 150]] },
+  { id: 'hits', metric: 'hits', text: (n) => `Dá ${n} martillazos`, tiers: [[30, 30], [60, 60], [120, 110]] },
+  { id: 'golds', metric: 'golds', text: (n) => `Rompé ${n} chanchito${n > 1 ? 's' : ''} dorado${n > 1 ? 's' : ''} o de diamante`, tiers: [[1, 50], [3, 100], [5, 170]], minBest: 6 },
+  { id: 'boss', metric: 'bosses', text: (n) => `Derrotá ${n} jefe${n > 1 ? 's' : ''}`, tiers: [[1, 120], [1, 160], [2, 260]], minBest: 4 },
+];
+const ACH = [];
+[[ 'broken', 'Rompé', 'chanchitos', [50, 250, 1000, 5000], [60, 200, 600, 2000]],
+ [ 'earned', 'Juntá', 'de dinero', [1000, 10000, 100000], [100, 500, 3000]],
+ [ 'wins', 'Ganá', 'niveles', [5, 20, 50], [80, 250, 700]],
+ [ 'bosses', 'Derrotá', 'jefes', [1, 5, 15], [150, 500, 1500]],
+ [ 'maxCombo', 'Combo de', '', [6, 10], [150, 400]],
+ [ 'golds', 'Rompé', 'dorados o de diamante', [10, 50], [200, 800]],
+ [ 'best', 'Llegá al nivel', '', [10, 20, 30], [200, 600, 1500]],
+].forEach(([key, a, b, targets, rewards]) => {
+  targets.forEach((t, i) => ACH.push({ id: key + t, key, target: t, reward: rewards[i], text: `${a} ${t} ${b}`.trim() }));
+});
+const statVal = (key) => (key === 'best' ? S.best : S.stats[key] | 0);
+
+function hashStr(s) { let h = 7; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h; }
+function ensureDaily() {
+  const today = dateStr();
+  if (S.daily && S.daily.date === today) return;
+  let seed = hashStr(today);
+  const pool = MISSIONS.filter((m) => !m.minBest || S.best >= m.minBest);
+  const list = [];
+  const tier = clamp(Math.floor(S.best / 10), 0, 2);
+  while (list.length < 3 && pool.length) {
+    seed = (seed * 1103515245 + 12345) >>> 0;
+    const m = pool.splice(seed % pool.length, 1)[0];
+    const [target, reward] = m.tiers[tier];
+    list.push({ id: m.id, target, reward, prog: 0, claimed: false });
+  }
+  S.daily = { date: today, list };
+  save();
+}
+function track(metric, amount = 1, isMax = false) {
+  ensureDaily();
+  if (isMax) S.stats[metric] = Math.max(S.stats[metric] | 0, amount);
+  else S.stats[metric] = (S.stats[metric] | 0) + amount;
+  for (const d of S.daily.list) {
+    const m = MISSIONS.find((x) => x.id === d.id);
+    if (m.metric !== metric || d.claimed) continue;
+    const before = d.prog;
+    d.prog = isMax ? Math.max(d.prog, amount) : d.prog + amount;
+    if (before < d.target && d.prog >= d.target) toast('📜 ¡Misión completada! Reclamala en Misiones', 2500);
+  }
+}
+function claimables() {
+  ensureDaily();
+  let n = 0;
+  S.daily.list.forEach((d) => { if (!d.claimed && d.prog >= d.target) n++; });
+  ACH.forEach((a) => { if (!S.claimedAch[a.id] && statVal(a.key) >= a.target) n++; });
+  return n;
 }
 
 /* ---------------- Audio (sintetizado) ---------------- */
@@ -111,6 +228,9 @@ const sfx = {
   win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.18, 'triangle', 0.2, 0, i * 0.12)),
   lose: () => [400, 330, 262, 196].forEach((f, i) => tone(f, 0.22, 'sawtooth', 0.15, 0, i * 0.15)),
   paid: () => { tone(660, 0.12, 'square', 0.15); tone(990, 0.25, 'square', 0.15, 0, 0.1); },
+  scream: () => { tone(220, 0.6, 'sawtooth', 0.28, -150); noise(0.5, 0.25, 200); },
+  boom: () => { noise(0.45, 0.5, 120); tone(70, 0.4, 'sine', 0.35, -30); },
+  power: () => [600, 800, 1000, 1300].forEach((f, i) => tone(f, 0.1, 'triangle', 0.15, 0, i * 0.05)),
 };
 const vibrate = (ms) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { /* ignore */ } };
 
@@ -142,7 +262,8 @@ function resize() {
 window.addEventListener('resize', resize);
 window.addEventListener('orientationchange', () => setTimeout(resize, 200));
 
-scene.add(new THREE.HemisphereLight(0xffe8cc, 0x221108, 0.75));
+const hemi = new THREE.HemisphereLight(0xffe8cc, 0x221108, 0.75);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff0d8, 1.5);
 sun.position.set(-5, 12, 6);
 sun.castShadow = true;
@@ -152,72 +273,63 @@ sun.shadow.camera.top = 10; sun.shadow.camera.bottom = -10;
 sun.shadow.camera.near = 1; sun.shadow.camera.far = 40;
 scene.add(sun);
 
-/* Mesa de madera */
-function woodTexture() {
+/* Texturas de mesa por escenario */
+function mkTex(draw) {
   const c = document.createElement('canvas'); c.width = 512; c.height = 512;
-  const x = c.getContext('2d');
-  x.fillStyle = '#5a3a22'; x.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 160; i++) {
-    const y = Math.random() * 512;
-    x.strokeStyle = `rgba(${20 + Math.random() * 40 | 0},${10 + Math.random() * 20 | 0},5,${0.12 + Math.random() * 0.2})`;
-    x.lineWidth = 1 + Math.random() * 3;
-    x.beginPath(); x.moveTo(0, y);
-    for (let px = 0; px <= 512; px += 64) x.lineTo(px, y + Math.sin(px * 0.02 + i) * 4);
-    x.stroke();
-  }
-  for (let i = 1; i < 4; i++) { x.fillStyle = 'rgba(0,0,0,.35)'; x.fillRect(i * 128 - 1, 0, 3, 512); }
+  draw(c.getContext('2d'));
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping;
   return t;
 }
-const table = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.6, 15.4), new THREE.MeshStandardMaterial({ map: woodTexture(), roughness: 0.8 }));
+const TEX_MAKERS = {
+  wood: () => mkTex((x) => {
+    x.fillStyle = '#5a3a22'; x.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 160; i++) {
+      const y = Math.random() * 512;
+      x.strokeStyle = `rgba(${20 + Math.random() * 40 | 0},${10 + Math.random() * 20 | 0},5,${0.12 + Math.random() * 0.2})`;
+      x.lineWidth = 1 + Math.random() * 3;
+      x.beginPath(); x.moveTo(0, y);
+      for (let px = 0; px <= 512; px += 64) x.lineTo(px, y + Math.sin(px * 0.02 + i) * 4);
+      x.stroke();
+    }
+    for (let i = 1; i < 4; i++) { x.fillStyle = 'rgba(0,0,0,.35)'; x.fillRect(i * 128 - 1, 0, 3, 512); }
+  }),
+  tile: () => mkTex((x) => {
+    const s = 64;
+    for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) { x.fillStyle = (i + j) % 2 ? '#e9f1f7' : '#a9c9e0'; x.fillRect(i * s, j * s, s, s); }
+    x.strokeStyle = '#7e98ad'; x.lineWidth = 3;
+    for (let i = 0; i <= 8; i++) {
+      x.beginPath(); x.moveTo(i * s, 0); x.lineTo(i * s, 512); x.stroke();
+      x.beginPath(); x.moveTo(0, i * s); x.lineTo(512, i * s); x.stroke();
+    }
+  }),
+  concrete: () => mkTex((x) => {
+    x.fillStyle = '#6d6f73'; x.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 3000; i++) {
+      const g = 90 + Math.random() * 60 | 0;
+      x.fillStyle = `rgba(${g},${g},${g + 4},.35)`;
+      x.fillRect(Math.random() * 512, Math.random() * 512, 2 + Math.random() * 3, 2 + Math.random() * 3);
+    }
+    x.strokeStyle = 'rgba(0,0,0,.35)'; x.lineWidth = 3; x.strokeRect(0, 0, 512, 512);
+    x.beginPath(); x.moveTo(256, 0); x.lineTo(256, 512); x.stroke();
+  }),
+  felt: () => mkTex((x) => {
+    x.fillStyle = '#0f6b3a'; x.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 4000; i++) { x.fillStyle = `rgba(0,${60 + Math.random() * 60 | 0},30,.25)`; x.fillRect(Math.random() * 512, Math.random() * 512, 2, 2); }
+    x.strokeStyle = 'rgba(255,215,90,.55)'; x.lineWidth = 4;
+    x.beginPath(); x.arc(256, 256, 180, 0, Math.PI * 2); x.stroke();
+    x.strokeRect(20, 20, 472, 472);
+  }),
+};
+const texCache = {};
+const getTex = (k) => texCache[k] || (texCache[k] = TEX_MAKERS[k]());
+
+const table = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.6, 15.4), new THREE.MeshStandardMaterial({ map: getTex('wood'), roughness: 0.8 }));
 table.position.y = -0.3; table.receiveShadow = true; scene.add(table);
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshStandardMaterial({ color: 0x1a110b }));
 floor.rotation.x = -Math.PI / 2; floor.position.y = -0.62; floor.receiveShadow = true; scene.add(floor);
 
-function paperTexture(text) {
-  const c = document.createElement('canvas'); c.width = 256; c.height = 340;
-  const x = c.getContext('2d');
-  x.fillStyle = '#f1ead8'; x.fillRect(0, 0, 256, 340);
-  x.fillStyle = '#c0392b'; x.font = 'bold 30px sans-serif'; x.fillText(text, 20, 50);
-  x.fillStyle = '#8a8574';
-  for (let i = 0; i < 12; i++) x.fillRect(20, 80 + i * 20, 90 + Math.random() * 130, 5);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
-}
-function addPaper(x, z, rot, text) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.03, 2), new THREE.MeshStandardMaterial({ map: paperTexture(text), roughness: 0.9 }));
-  m.position.set(x, 0.02, z); m.rotation.y = rot; m.receiveShadow = true; m.castShadow = true; scene.add(m);
-}
-addPaper(-3.95, 5.4, 0.4, 'FACTURA');
-addPaper(-3.9, -4.8, -0.3, 'LUZ');
-addPaper(3.95, 2.6, 0.15, 'AGUA');
-// taza
-{
-  const g = new THREE.Group();
-  const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.34, 0.55, 20), new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.4 }));
-  cup.position.y = 0.28; cup.castShadow = true; g.add(cup);
-  const cof = new THREE.Mesh(new THREE.CircleGeometry(0.34, 20), new THREE.MeshStandardMaterial({ color: 0x2b1608 }));
-  cof.rotation.x = -Math.PI / 2; cof.position.y = 0.55; g.add(cof);
-  const h = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.05, 8, 16), new THREE.MeshStandardMaterial({ color: 0xf2f2f2 }));
-  h.position.set(0.45, 0.3, 0); g.add(h);
-  g.position.set(3.9, 0, -5.9); scene.add(g);
-}
-// calculadora
-{
-  const g = new THREE.Group();
-  const b = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.2, 1.8), new THREE.MeshStandardMaterial({ color: 0x2a2f36, roughness: 0.5 }));
-  b.position.y = 0.1; b.castShadow = true; g.add(b);
-  const sc = new THREE.Mesh(new THREE.BoxGeometry(1, 0.02, 0.4), new THREE.MeshStandardMaterial({ color: 0x9ad5a0 }));
-  sc.position.set(0, 0.21, -0.6); g.add(sc);
-  const bm = new THREE.MeshStandardMaterial({ color: 0xcfd3d8 });
-  for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) {
-    const k = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.04, 0.22), bm);
-    k.position.set(-0.35 + i * 0.35, 0.22, -0.15 + j * 0.3); g.add(k);
-  }
-  g.position.set(3.9, 0, 5.9); g.rotation.y = -0.2; scene.add(g);
-}
-
-/* ---------------- Chanchitos 3D ---------------- */
+/* Utilidades de mallas */
 const GEO = {
   sphere: new THREE.SphereGeometry(1, 24, 18),
   cyl: new THREE.CylinderGeometry(1, 1, 1, 18),
@@ -231,13 +343,97 @@ const MAT = {
   red: new THREE.MeshStandardMaterial({ color: 0xe8334f, roughness: 0.5 }),
   gold: new THREE.MeshStandardMaterial({ color: 0xffd24a, roughness: 0.3, metalness: 0.7 }),
   party: new THREE.MeshStandardMaterial({ color: 0xb04bff, roughness: 0.5 }),
-  yellow: new THREE.MeshStandardMaterial({ color: 0xffe14d, roughness: 0.5 }),
+  yellow: new THREE.MeshStandardMaterial({ color: 0xffe14d, roughness: 0.5, emissive: 0x554400 }),
+  steel: new THREE.MeshStandardMaterial({ color: 0xb9bec6, roughness: 0.3, metalness: 0.8 }),
 };
 function mesh(geo, mat, sx, sy, sz, x, y, z, cast = true) {
   const m = new THREE.Mesh(geo, mat);
   m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.castShadow = cast;
   return m;
 }
+const stdMat = (color, rough = 0.6, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+
+/* Accesorios de escenario (props) */
+const propGroups = [0, 1, 2, 3].map(() => { const g = new THREE.Group(); scene.add(g); return g; });
+function paperTexture(text) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 340;
+  const x = c.getContext('2d');
+  x.fillStyle = '#f1ead8'; x.fillRect(0, 0, 256, 340);
+  x.fillStyle = '#c0392b'; x.font = 'bold 30px sans-serif'; x.fillText(text, 20, 50);
+  x.fillStyle = '#8a8574';
+  for (let i = 0; i < 12; i++) x.fillRect(20, 80 + i * 20, 90 + Math.random() * 130, 5);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+function addPaper(x, z, rot, text) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.03, 2), new THREE.MeshStandardMaterial({ map: paperTexture(text), roughness: 0.9 }));
+  m.position.set(x, 0.02, z); m.rotation.y = rot; m.receiveShadow = true; m.castShadow = true; propGroups[0].add(m);
+}
+// Oficina
+addPaper(-3.95, 5.4, 0.4, 'FACTURA');
+addPaper(-3.9, -4.8, -0.3, 'LUZ');
+addPaper(3.95, 2.6, 0.15, 'AGUA');
+{
+  const g = new THREE.Group();
+  const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.34, 0.55, 20), new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.4 }));
+  cup.position.y = 0.28; cup.castShadow = true; g.add(cup);
+  const cof = new THREE.Mesh(new THREE.CircleGeometry(0.34, 20), new THREE.MeshStandardMaterial({ color: 0x2b1608 }));
+  cof.rotation.x = -Math.PI / 2; cof.position.y = 0.55; g.add(cof);
+  const h = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.05, 8, 16), new THREE.MeshStandardMaterial({ color: 0xf2f2f2 }));
+  h.position.set(0.45, 0.3, 0); g.add(h);
+  g.position.set(3.9, 0, -5.9); propGroups[0].add(g);
+}
+{
+  const g = new THREE.Group();
+  const b = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.2, 1.8), new THREE.MeshStandardMaterial({ color: 0x2a2f36, roughness: 0.5 }));
+  b.position.y = 0.1; b.castShadow = true; g.add(b);
+  const sc = new THREE.Mesh(new THREE.BoxGeometry(1, 0.02, 0.4), new THREE.MeshStandardMaterial({ color: 0x9ad5a0 }));
+  sc.position.set(0, 0.21, -0.6); g.add(sc);
+  const bm = new THREE.MeshStandardMaterial({ color: 0xcfd3d8 });
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) {
+    const k = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.04, 0.22), bm);
+    k.position.set(-0.35 + i * 0.35, 0.22, -0.15 + j * 0.3); g.add(k);
+  }
+  g.position.set(3.9, 0, 5.9); g.rotation.y = -0.2; propGroups[0].add(g);
+}
+// Cocina
+{
+  const g = propGroups[1];
+  g.add(mesh(GEO.cyl, stdMat(0x9aa0a8, 0.3, 0.7), 0.5, 0.55, 0.5, 3.95, 0.28, -5.7));
+  g.add(mesh(GEO.box, stdMat(0x2a2a2a), 0.55, 0.08, 0.1, 4.55, 0.4, -5.7));
+  g.add(mesh(GEO.box, stdMat(0xd9a867, 0.8), 1.5, 0.1, 2.1, -3.95, 0.05, 4.9));
+  [[-3.8, 3.5], [-4.2, 3.2], [3.9, 4.6]].forEach(([x, z]) => g.add(mesh(GEO.sphere, stdMat(0xe53935, 0.4), 0.24, 0.22, 0.24, x, 0.22, z)));
+  g.add(mesh(GEO.cyl, stdMat(0xfff3d0, 0.5), 0.45, 0.05, 0.45, 3.9, 0.03, 3));
+}
+// Taller
+{
+  const g = propGroups[2];
+  [[3.95, -5.5], [-4.0, 5.5], [-4.1, -4.9]].forEach(([x, z]) => {
+    g.add(mesh(GEO.cyl, stdMat(0xc0392b, 0.5, 0.3), 0.45, 1.0, 0.45, x, 0.5, z));
+    g.add(mesh(GEO.cyl, stdMat(0x222222, 0.5), 0.47, 0.08, 0.47, x, 0.6, z, false));
+  });
+  g.add(mesh(GEO.box, stdMat(0xf08a00, 0.5), 1.3, 0.55, 0.8, 3.9, 0.28, 5.7));
+  g.add(mesh(GEO.box, stdMat(0x333333, 0.5), 0.5, 0.05, 0.12, 3.9, 0.58, 5.7, false));
+}
+// Casino
+{
+  const g = propGroups[3];
+  const stack = (x, z, color, n) => { for (let i = 0; i < n; i++) g.add(mesh(GEO.cyl, stdMat(color, 0.4), 0.38, 0.09, 0.38, x, 0.05 + i * 0.1, z)); };
+  stack(3.95, -5.6, 0xd32f2f, 6); stack(3.2, -6.2, 0x1976d2, 4); stack(-4.0, 5.6, 0x212121, 7); stack(-3.3, 6.2, 0xd32f2f, 3);
+  g.add(mesh(GEO.box, stdMat(0xffffff, 0.3), 0.5, 0.5, 0.5, -4.0, 0.25, -5.2));
+  g.add(mesh(GEO.box, stdMat(0xffffff, 0.3), 0.5, 0.5, 0.5, 3.9, 0.25, 4.8)).rotation.y = 0.6;
+}
+let curStage = -1;
+function applyStage(n) {
+  const i = stageIndex(n);
+  if (i === curStage) return;
+  curStage = i;
+  const st = STAGES[i];
+  table.material.map = getTex(st.tex); table.material.needsUpdate = true;
+  scene.background.set(st.bg); floor.material.color.set(st.floor); hemi.color.set(st.hemi);
+  propGroups.forEach((g, k) => { g.visible = k === i; });
+}
+
+/* ---------------- Chanchitos 3D ---------------- */
 function makePig(t) {
   const group = new THREE.Group();
   const base = new THREE.Color(t.color);
@@ -260,6 +456,11 @@ function makePig(t) {
   const tail = mesh(GEO.torus, snoutMat, 0.09, 0.09, 0.09, 0, 0.65, -0.6); tail.rotation.y = Math.PI / 2; group.add(tail);
   if (!t.acc || t.acc === 'bow' || t.acc === 'glasses') group.add(mesh(GEO.box, MAT.black, 0.34, 0.04, 0.07, 0, 0.995, -0.1, false));
 
+  const addTopHat = () => {
+    group.add(mesh(GEO.cyl, MAT.black, 0.22, 0.32, 0.22, 0, 1.17, 0.02));
+    group.add(mesh(GEO.cyl, MAT.black, 0.34, 0.04, 0.34, 0, 1.0, 0.02));
+    group.add(mesh(GEO.cyl, MAT.red, 0.225, 0.07, 0.225, 0, 1.06, 0.02, false));
+  };
   switch (t.acc) {
     case 'bow': {
       const mt = new THREE.MeshStandardMaterial({ color: 0xff3d7f, roughness: 0.5 });
@@ -269,14 +470,15 @@ function makePig(t) {
       break;
     }
     case 'glasses': {
-      for (const sx of [-1, 1]) { const r = mesh(GEO.torus, MAT.black, 0.1, 0.1, 0.1, sx * 0.2, 0.78, 0.6, false); group.add(r); }
-      group.add(mesh(GEO.cyl, MAT.black, 0.012, 0.12, 0.012, 0, 0.78, 0.6, false)).rotation.z = Math.PI / 2;
+      for (const sx of [-1, 1]) group.add(mesh(GEO.torus, MAT.black, 0.1, 0.1, 0.1, sx * 0.2, 0.78, 0.6, false));
+      const br = mesh(GEO.cyl, MAT.black, 0.012, 0.12, 0.012, 0, 0.78, 0.6, false); br.rotation.z = Math.PI / 2; group.add(br);
       break;
     }
-    case 'tophat': {
-      group.add(mesh(GEO.cyl, MAT.black, 0.22, 0.32, 0.22, 0, 1.17, 0.02));
-      group.add(mesh(GEO.cyl, MAT.black, 0.34, 0.04, 0.34, 0, 1.0, 0.02));
-      group.add(mesh(GEO.cyl, MAT.red, 0.225, 0.07, 0.225, 0, 1.06, 0.02, false));
+    case 'tophat': addTopHat(); break;
+    case 'monocle': {
+      addTopHat();
+      group.add(mesh(GEO.torus, MAT.gold, 0.13, 0.13, 0.13, 0.2, 0.78, 0.62, false));
+      const ch = mesh(GEO.cyl, MAT.gold, 0.012, 0.3, 0.012, 0.32, 0.6, 0.6, false); ch.rotation.z = 0.2; group.add(ch);
       break;
     }
     case 'crown': {
@@ -292,9 +494,30 @@ function makePig(t) {
       group.add(mesh(GEO.sphere, MAT.yellow, 0.06, 0.06, 0.06, 0, 1.5, 0.02));
       break;
     }
+    case 'chef': {
+      group.add(mesh(GEO.cyl, MAT.white, 0.26, 0.22, 0.26, 0, 1.08, 0.02));
+      [[0, 0], [0.16, 0.08], [-0.16, 0.08], [0.08, -0.14], [-0.08, -0.14]].forEach(([x, z]) => group.add(mesh(GEO.sphere, MAT.white, 0.16, 0.16, 0.16, x, 1.3, z + 0.02)));
+      break;
+    }
+    case 'antenna': {
+      group.add(mesh(GEO.cyl, MAT.steel, 0.02, 0.4, 0.02, 0, 1.2, 0));
+      group.add(mesh(GEO.sphere, MAT.red, 0.07, 0.07, 0.07, 0, 1.42, 0));
+      group.add(mesh(GEO.box, MAT.steel, 0.12, 0.12, 0.3, -0.5, 0.6, 0.05));
+      group.add(mesh(GEO.box, MAT.steel, 0.12, 0.12, 0.3, 0.5, 0.6, 0.05));
+      break;
+    }
+    case 'fuse': {
+      group.add(mesh(GEO.cyl, MAT.black, 0.025, 0.25, 0.025, 0, 1.12, 0));
+      group.add(mesh(GEO.sphere, MAT.yellow, 0.06, 0.06, 0.06, 0, 1.27, 0));
+      group.add(mesh(GEO.box, MAT.red, 0.3, 0.07, 0.3, 0, 0.78, 0.0, false));
+      break;
+    }
+    case 'halo': {
+      const h = mesh(GEO.torus, MAT.yellow, 0.3, 0.3, 0.3, 0, 1.3, 0, false); h.rotation.x = Math.PI / 2; group.add(h);
+      break;
+    }
     default: break;
   }
-  group.traverse((o) => { if (o.isMesh) o.receiveShadow = false; });
   return { group, mats };
 }
 
@@ -307,11 +530,14 @@ let paused = false;
 let L = levelCfg(S.level);
 L.timeLeft = L.time; L.earned = 0; L.paid = false;
 let stamina = ST.maxSt;
-let time = 0, spawnT = 0, shake = 0, combo = 0, comboT = 0, staminaFlash = 0;
-let lastResult = null;
+let time = 0, spawnT = 0, shake = 0, combo = 0, comboT = 0;
+let menuLevel = S.level;
+let shopTab = 'up';
+let missTab = 'daily';
+let prevPanel = 'menu';
 
-function spawnPig(initial = false) {
-  const t = pickType(L.n);
+function spawnPig(initial = false, typeOverride = null, at = null) {
+  const t = typeOverride || pickType(L.n);
   const { group, mats } = makePig(t);
   const sc = t.scale;
   group.scale.setScalar(sc);
@@ -324,11 +550,14 @@ function spawnPig(initial = false) {
     wait: rand(0, 1), hitT: 0, squash: 0,
     vy: 0, air: !initial, ph: rand(0, 10),
     angle: rand(0, Math.PI * 2),
+    isBoss: false, phase: 0, screamT: 7,
   };
-  p.pos.set(rand(-BX + 0.5, BX - 0.5), initial ? 0 : 5, rand(-BZ + 0.5, BZ - 0.5));
+  if (at) p.pos.set(clamp(at.x, -BX, BX), 4, clamp(at.z, -BZ, BZ));
+  else p.pos.set(rand(-BX + 0.5, BX - 0.5), initial ? 0 : 5, rand(-BZ + 0.5, BZ - 0.5));
   group.rotation.y = p.angle;
   scene.add(group);
   pigs.push(p);
+  return p;
 }
 function removePig(p) {
   scene.remove(p.group);
@@ -338,6 +567,20 @@ function removePig(p) {
 function clearAll() {
   while (pigs.length) removePig(pigs[0]);
   while (fxs.length) { const f = fxs.pop(); if (f.dispose) f.dispose(); }
+}
+function spawnBoss() {
+  const b = L.boss;
+  const p = spawnPig(false, { id: b.id, color: b.color, metal: b.metal, acc: b.acc, hp: L.bossHp, value: 100, speed: 0.8, scale: b.scale, minLevel: 1, w: 0 }, new THREE.Vector3(0, 0, 0));
+  p.isBoss = true; p.name = b.name; p.screamT = 8;
+  p.pos.set(0, 6, -1);
+  return p;
+}
+function spawnMinions(from, k = 3) {
+  for (let i = 0; i < k; i++) {
+    if (pigs.length >= 12) break;
+    const a = rand(0, Math.PI * 2);
+    spawnPig(false, TYPES[0], new THREE.Vector3(from.pos.x + Math.cos(a) * 1.8, 0, from.pos.z + Math.sin(a) * 1.8));
+  }
 }
 
 /* ---------------- Efectos ---------------- */
@@ -352,15 +595,14 @@ function popText(wpos, text) {
 }
 const coinGeo = new THREE.CylinderGeometry(0.16, 0.16, 0.04, 14);
 const shardGeo = new THREE.BoxGeometry(0.2, 0.1, 0.2);
-function spawnShards(p) {
+function spawnShards(p, n = 12) {
   const mat = new THREE.MeshStandardMaterial({ color: p.t.color, roughness: 0.5, metalness: p.t.metal ? 0.6 : 0 });
   const parts = [];
-  const n = 12;
   for (let i = 0; i < n; i++) {
     const m = new THREE.Mesh(shardGeo, mat);
     const s = rand(0.6, 1.5) * p.sc;
     m.scale.set(s, s, s);
-    m.position.copy(p.pos); m.position.y += 0.5;
+    m.position.copy(p.pos); m.position.y += 0.5 * p.sc;
     m.castShadow = true; scene.add(m);
     const a = rand(0, Math.PI * 2), sp = rand(2, 5);
     parts.push({ m, v: new THREE.Vector3(Math.cos(a) * sp, rand(3, 7), Math.sin(a) * sp), r: new THREE.Vector3(rand(-8, 8), rand(-8, 8), rand(-8, 8)), s });
@@ -381,11 +623,10 @@ function spawnShards(p) {
     dispose() { parts.forEach((q) => scene.remove(q.m)); mat.dispose(); },
   });
 }
-const coinMat = MAT.gold;
 function spawnCoins(pos, n) {
   const list = [];
   for (let i = 0; i < n; i++) {
-    const m = new THREE.Mesh(coinGeo, coinMat);
+    const m = new THREE.Mesh(coinGeo, MAT.gold);
     m.position.copy(pos); m.position.y += 0.6; m.castShadow = true; scene.add(m);
     const a = rand(0, Math.PI * 2), sp = rand(1, 3);
     list.push({ m, v: new THREE.Vector3(Math.cos(a) * sp, rand(5, 8), Math.sin(a) * sp), delay: rand(0.35, 0.6), t: 0 });
@@ -413,26 +654,28 @@ function spawnCoins(pos, n) {
     dispose() { list.forEach((c) => scene.remove(c.m)); },
   });
 }
-function spawnRing(x, z, r) {
-  const m = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.42, 28), new THREE.MeshBasicMaterial({ color: 0xffe9b0, transparent: true, opacity: 0.8, side: THREE.DoubleSide }));
+function spawnRing(x, z, r, color = 0xffe9b0) {
+  const m = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.42, 28), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.8, side: THREE.DoubleSide }));
   m.rotation.x = -Math.PI / 2; m.position.set(x, 0.04, z); scene.add(m);
   let a = 0;
   fxs.push({
-    update(dt) { a += dt; const k = a / 0.35; m.scale.setScalar(1 + k * r * 2.2); m.material.opacity = 0.8 * (1 - k); return k < 1; },
+    update(dt) { a += dt; const k = a / 0.4; m.scale.setScalar(1 + k * r * 2.2); m.material.opacity = 0.8 * (1 - k); return k < 1; },
     dispose() { scene.remove(m); m.geometry.dispose(); m.material.dispose(); },
   });
 }
 
 /* ---------------- Martillo ---------------- */
 function hammerModel() {
+  const h = HAMMERS[S.hammer];
+  const hs = h.hs || [1.0, 0.55, 0.5];
   const g = new THREE.Group();
-  const wood = new THREE.MeshStandardMaterial({ color: 0xc98a3d, roughness: 0.7 });
-  const steel = new THREE.MeshStandardMaterial({ color: 0x6b6f77, roughness: 0.35, metalness: 0.6 });
-  const light = new THREE.MeshStandardMaterial({ color: 0xd8dbe0, roughness: 0.3, metalness: 0.6 });
+  const wood = new THREE.MeshStandardMaterial({ color: h.wood, roughness: 0.7 });
+  const steel = new THREE.MeshStandardMaterial({ color: h.head, roughness: 0.35, metalness: 0.6, emissive: h.glow || 0x000000 });
+  const light = new THREE.MeshStandardMaterial({ color: h.shine, roughness: 0.3, metalness: 0.6 });
   g.add(mesh(GEO.cyl, wood, 0.08, 2.6, 0.08, 0, 1.6, 0));
-  g.add(mesh(GEO.box, steel, 1.0, 0.55, 0.5, 0, 0.3, 0));
-  g.add(mesh(GEO.box, light, 0.14, 0.57, 0.52, 0.5, 0.3, 0, false));
-  g.add(mesh(GEO.box, light, 0.14, 0.57, 0.52, -0.5, 0.3, 0, false));
+  g.add(mesh(GEO.box, steel, hs[0], hs[1], hs[2], 0, hs[1] / 2 + 0.02, 0));
+  g.add(mesh(GEO.box, light, 0.14, hs[1] + 0.02, hs[2] + 0.02, hs[0] / 2, hs[1] / 2 + 0.02, 0, false));
+  g.add(mesh(GEO.box, light, 0.14, hs[1] + 0.02, hs[2] + 0.02, -hs[0] / 2, hs[1] / 2 + 0.02, 0, false));
   return { g, mats: [wood, steel, light] };
 }
 function swingHammer(pt) {
@@ -460,45 +703,72 @@ function swingHammer(pt) {
       }
       return t < 0.45;
     },
-    dispose() { scene.remove(g); mats.forEach((m) => m.dispose()); g.traverse((o) => { if (o.isMesh && o.geometry !== GEO.cyl && o.geometry !== GEO.box) o.geometry.dispose(); }); },
+    dispose() { scene.remove(g); mats.forEach((m) => m.dispose()); },
   });
 }
 const _v = new THREE.Vector3();
+function damagePig(p, dmg, from) {
+  p.hp -= dmg; p.hitT = 1; p.squash = p.isBoss ? 0.3 : 1;
+  _v.set(p.pos.x - from.x, 0, p.pos.z - from.z);
+  if (_v.lengthSq() < 0.001) _v.set(rand(-1, 1), 0, rand(-1, 1));
+  _v.normalize();
+  if (p.hp <= 0.0001) breakPig(p);
+  else { p.kb.copy(_v).multiplyScalar(p.isBoss ? 1.5 : 5); sfx.hit(); }
+}
 function doHit(pt) {
   let hits = 0;
   for (const p of pigs.slice()) {
-    if (p.pos.y > 1.2) continue;
+    if (p.pos.y > 1.2 && !p.isBoss) continue;
     const d = Math.hypot(p.pos.x - pt.x, p.pos.z - pt.z);
-    if (d <= ST.radius + 0.6 * p.sc * 0.6) {
-      hits++;
-      p.hp -= ST.power;
-      p.hitT = 1; p.squash = 1;
-      _v.set(p.pos.x - pt.x, 0, p.pos.z - pt.z);
-      if (_v.lengthSq() < 0.001) _v.set(rand(-1, 1), 0, rand(-1, 1));
-      _v.normalize();
-      if (p.hp <= 0.0001) breakPig(p);
-      else { p.kb.copy(_v).multiplyScalar(5); sfx.hit(); }
-    }
+    if (d <= ST.radius + 0.6 * p.sc * 0.6) { hits++; damagePig(p, ST.power, pt); }
   }
   spawnRing(pt.x, pt.z, ST.radius);
   if (hits) { shake = Math.max(shake, 0.18); vibrate(18); } else { sfx.thud(); shake = Math.max(shake, 0.06); }
 }
 function breakPig(p) {
   combo += 1; comboT = 2;
+  track('maxCombo', combo, true);
   const comboMult = 1 + Math.min(combo - 1, 5) * 0.1;
   const earn = Math.max(1, Math.round(p.t.value * L.valueMult * ST.coinMult * comboMult));
-  L.earned += earn; S.coins += 0; // el dinero se suma a la cuenta; la recompensa va al final
+  L.earned += earn;
+  track('broken', 1); track('earned', earn);
+  if (isGold(p.t) || p.isBoss) track('golds', 1);
   popText(p.pos, '+$' + earn);
-  spawnShards(p);
-  spawnCoins(p.pos, Math.min(7, 2 + Math.floor(p.t.value / 20)));
+  const pos = p.pos.clone();
+  spawnShards(p, p.isBoss ? 30 : 12);
+  spawnCoins(p.pos, p.isBoss ? 16 : Math.min(7, 2 + Math.floor(p.t.value / 20)));
   sfx.break(); setTimeout(sfx.coin, 120);
-  shake = Math.max(shake, 0.35); vibrate(35);
+  shake = Math.max(shake, p.isBoss ? 0.8 : 0.35); vibrate(p.isBoss ? 120 : 35);
   removePig(p);
-  if (!L.paid && L.earned >= L.bill && state === 'play') {
+
+  if (p.t.special === 'energy') {
+    stamina = Math.min(ST.maxSt, stamina + 45); sfx.power();
+    popText(pos, '⚡ ENERGÍA'); spawnRing(pos.x, pos.z, 2, 0x7bff9a);
+  }
+  if (p.t.special === 'bomb') {
+    sfx.boom(); spawnRing(pos.x, pos.z, 3, 0xff6a3d); shake = Math.max(shake, 0.6);
+    for (const o of pigs.slice()) {
+      if (Math.hypot(o.pos.x - pos.x, o.pos.z - pos.z) < 2.6) damagePig(o, o.isBoss ? 4 : 2, pos);
+    }
+  }
+  if (p.isBoss) { bossDown(); return; }
+  if (!L.isBoss && !L.paid && L.earned >= L.bill && state === 'play') {
     L.paid = true; sfx.paid();
     const st = $('#paidStamp'); st.classList.remove('show'); void st.offsetWidth; st.classList.add('show');
     toast('¡Cuenta pagada! Seguí rompiendo para ganar más', 2200);
   }
+}
+function bossDown() {
+  state = 'ending';
+  for (const o of pigs.slice()) { spawnShards(o, 8); removePig(o); }
+  toast('👑 ¡Jefe derrotado!', 1400);
+  setTimeout(() => endLevel(true), 1300);
+}
+function bossScream(p) {
+  stamina = Math.max(0, stamina - 15);
+  spawnRing(p.pos.x, p.pos.z, 4, 0xff3b3b);
+  shake = Math.max(shake, 0.5); sfx.scream(); vibrate(60);
+  toast(`¡${p.name} ruge! -15 de estamina`, 1300);
 }
 
 /* ---------------- Interfaz ---------------- */
@@ -507,27 +777,78 @@ function toast(msg, ms = 2000) {
   const el = $('#toast'); el.textContent = msg; el.classList.add('show');
   clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), ms);
 }
+const PANELS = ['menu', 'shop', 'result', 'pause', 'missions'];
 function showPanel(id) {
-  ['menu', 'shop', 'result', 'pause'].forEach((p) => $('#' + p).classList.toggle('hidden', p !== id));
+  PANELS.forEach((p) => $('#' + p).classList.toggle('hidden', p !== id));
   $('#hud').classList.toggle('hidden', !(state === 'play'));
 }
+function totalStars() { return Object.values(S.stars).reduce((a, b) => a + b, 0); }
 function refreshMenu() {
-  $('#menuInfo').textContent = `Nivel ${S.level}  ·  💰 ${S.coins}`;
-  $('#btnPlay').textContent = `Jugar nivel ${S.level}`;
+  menuLevel = clamp(menuLevel, 1, S.level);
+  const cfg = levelCfg(menuLevel);
+  $('#menuInfo').textContent = `💰 ${S.coins}  ·  ⭐ ${totalStars()}`;
+  $('#lvLabel').textContent = `Nivel ${menuLevel}`;
+  $('#lvSub').textContent = cfg.isBoss ? `👑 Jefe: ${cfg.boss.name}` : `Escenario: ${STAGES[stageIndex(menuLevel)].name}`;
+  $('#btnPlay').textContent = `Jugar nivel ${menuLevel}`;
   $('#btnMute').textContent = S.muted ? '🔇 Sonido: no' : '🔊 Sonido: sí';
+  const c = claimables();
+  $('#btnMissions').textContent = c ? `📜 Misiones y logros  🔴 ${c}` : '📜 Misiones y logros';
+  applyStage(menuLevel);
 }
-let prevPanel = 'menu';
+function makeRow(icon, title, sub, pct, btnText, btnDisabled, onClick) {
+  const row = document.createElement('div'); row.className = 'row';
+  row.innerHTML = `<div class="ic">${icon}</div><div class="info"><div class="nm"></div>${pct !== null ? '<div class="bar"><i></i></div>' : ''}<div class="vl"></div></div>`;
+  row.querySelector('.nm').textContent = title;
+  row.querySelector('.vl').textContent = sub;
+  if (pct !== null) row.querySelector('.bar i').style.width = Math.min(100, pct * 100) + '%';
+  const b = document.createElement('button'); b.className = 'buy'; b.textContent = btnText; b.disabled = btnDisabled; b.onclick = onClick;
+  row.appendChild(b);
+  return row;
+}
 function renderShop() {
   $('#shopCoins').textContent = '💰 ' + S.coins;
+  $('#tabUp').classList.toggle('on', shopTab === 'up');
+  $('#tabHam').classList.toggle('on', shopTab === 'ham');
   const list = $('#shopList'); list.innerHTML = '';
-  for (const k of Object.keys(UPG)) {
-    const u = UPG[k], lv = S.up[k], maxed = lv >= u.max, cost = upCost(k);
-    const row = document.createElement('div'); row.className = 'row';
-    row.innerHTML = `<div class="ic">${u.icon}</div><div class="info"><div class="nm">${u.name} <small>(nv ${lv}/${u.max})</small></div><div class="ds">${u.desc}</div><div class="vl">${u.val(lv)}${maxed ? ' · MÁX' : ' → ' + u.val(lv + 1)}</div></div>`;
-    const b = document.createElement('button'); b.className = 'buy';
-    b.textContent = maxed ? 'MÁX' : '💰 ' + cost; b.disabled = maxed || S.coins < cost;
-    b.onclick = () => { if (S.coins >= cost && !maxed) { S.coins -= cost; S.up[k]++; ST = getStats(); save(); sfx.coin(); renderShop(); } };
-    row.appendChild(b); list.appendChild(row);
+  if (shopTab === 'up') {
+    for (const k of Object.keys(UPG)) {
+      const u = UPG[k], lv = S.up[k], maxed = lv >= u.max, cost = upCost(k);
+      const sub = `${u.desc} · ${u.val(lv)}${maxed ? ' (MÁX)' : ' → ' + u.val(lv + 1)}`;
+      list.appendChild(makeRow(u.icon, `${u.name} (nv ${lv}/${u.max})`, sub, null, maxed ? 'MÁX' : '💰 ' + cost, maxed || S.coins < cost, () => {
+        if (S.coins >= cost && !maxed) { S.coins -= cost; S.up[k]++; ST = getStats(); save(); sfx.coin(); renderShop(); }
+      }));
+    }
+  } else {
+    for (const k of Object.keys(HAMMERS)) {
+      const h = HAMMERS[k], owned = S.hammers.includes(k), eq = S.hammer === k;
+      const txt = eq ? 'Equipado' : owned ? 'Equipar' : '💰 ' + h.cost;
+      list.appendChild(makeRow('🔨', h.name, h.desc, null, txt, eq || (!owned && S.coins < h.cost), () => {
+        if (!owned) { if (S.coins < h.cost) return; S.coins -= h.cost; S.hammers.push(k); }
+        S.hammer = k; ST = getStats(); save(); sfx.coin(); renderShop();
+      }));
+    }
+  }
+}
+function renderMissions() {
+  ensureDaily();
+  $('#tabDaily').classList.toggle('on', missTab === 'daily');
+  $('#tabAch').classList.toggle('on', missTab === 'ach');
+  const list = $('#missList'); list.innerHTML = '';
+  if (missTab === 'daily') {
+    $('#streakInfo').textContent = `🔥 Racha de ingreso: ${S.streak} día${S.streak === 1 ? '' : 's'} · Nuevas misiones cada día`;
+    S.daily.list.forEach((d) => {
+      const m = MISSIONS.find((x) => x.id === d.id);
+      const done = d.prog >= d.target;
+      list.appendChild(makeRow('📜', m.text(d.target), `${Math.min(d.prog, d.target)}/${d.target} · 💰 ${d.reward}`, d.prog / d.target,
+        d.claimed ? '✔' : 'Reclamar', d.claimed || !done, () => { d.claimed = true; S.coins += d.reward; save(); sfx.coin(); renderMissions(); }));
+    });
+  } else {
+    $('#streakInfo').textContent = 'Logros permanentes';
+    ACH.forEach((a) => {
+      const v = statVal(a.key), done = v >= a.target, cl = !!S.claimedAch[a.id];
+      list.appendChild(makeRow('🏆', a.text, `${Math.min(v, a.target)}/${a.target} · 💰 ${a.reward}`, v / a.target,
+        cl ? '✔' : 'Reclamar', cl || !done, () => { S.claimedAch[a.id] = true; S.coins += a.reward; save(); sfx.coin(); renderMissions(); }));
+    });
   }
 }
 let hudCache = {};
@@ -536,10 +857,19 @@ function updateHud() {
   const tl = Math.ceil(L.timeLeft);
   setTxt('hTime', `${Math.floor(tl / 60)}:${String(tl % 60).padStart(2, '0')}`);
   $('#hTime').classList.toggle('low', L.timeLeft <= 10 && state === 'play');
-  setTxt('hLevel', 'Nivel ' + L.n);
+  setTxt('hLevel', (L.isBoss ? '👑 ' : '') + 'Nivel ' + L.n);
   setTxt('hCoins', '💰 ' + S.coins);
-  setTxt('billTxt', `Cuenta $${Math.min(L.earned, 999999)} / $${L.bill}`);
-  const fill = $('#billFill'); fill.style.width = Math.min(100, (L.earned / L.bill) * 100) + '%'; fill.classList.toggle('done', L.paid);
+  const fill = $('#billFill');
+  if (L.isBoss) {
+    const b = pigs.find((p) => p.isBoss);
+    const frac = b ? clamp(b.hp / b.maxHp, 0, 1) : 0;
+    fill.style.width = frac * 100 + '%'; fill.classList.add('boss'); fill.classList.remove('done');
+    setTxt('billTxt', `${L.boss.name}  ${Math.ceil(frac * 100)}%`);
+  } else {
+    fill.classList.remove('boss');
+    setTxt('billTxt', `Cuenta $${L.earned} / $${L.bill}`);
+    fill.style.width = Math.min(100, (L.earned / L.bill) * 100) + '%'; fill.classList.toggle('done', L.paid);
+  }
   const sf = $('#stamFill'); sf.style.width = (stamina / ST.maxSt) * 100 + '%';
   sf.style.background = stamina / ST.maxSt > 0.5 ? '' : stamina / ST.maxSt > 0.25 ? 'linear-gradient(#ffe066,#e0a800)' : 'linear-gradient(#ff8080,#d12f2f)';
   setTxt('stamTxt', `Estamina ${Math.floor(stamina)}/${ST.maxSt}`);
@@ -552,27 +882,40 @@ function startLevel(n) {
   L = levelCfg(n); L.timeLeft = L.time; L.earned = 0; L.paid = false;
   ST = getStats(); stamina = ST.maxSt; combo = 0; comboT = 0; spawnT = 0; paused = false;
   state = 'play'; hudCache = {};
+  applyStage(n);
+  $('#paidStamp').classList.remove('show');
   for (let i = 0; i < Math.min(3, L.maxPigs); i++) spawnPig(true);
   showPanel(null);
-  if (n === 1) toast('¡Tocá la pantalla para golpear a los chanchitos!', 3500);
+  if (L.isBoss) { spawnBoss(); toast(`👑 ¡Jefe: ${L.boss.name}!`, 2600); }
+  else if (n === 1) toast('¡Tocá la pantalla para golpear a los chanchitos!', 3500);
+  else if (n > 1 && stageIndex(n) !== stageIndex(n - 1)) toast(`Nuevo escenario: ${STAGES[stageIndex(n)].name}`, 2600);
 }
-function endLevel() {
+function endLevel(bossWin = false) {
   state = 'result';
-  const win = L.earned >= L.bill;
+  const win = L.isBoss ? bossWin : L.earned >= L.bill;
   let reward, stars = 0;
   if (win) {
-    stars = 1 + (L.earned >= L.bill * 1.35 ? 1 : 0) + (L.earned >= L.bill * 1.8 ? 1 : 0);
-    reward = Math.round(25 + L.n * 10 + (L.earned - L.bill) * 0.5 + stars * 10);
+    if (L.isBoss) {
+      const r = L.timeLeft / L.time;
+      stars = r >= 0.5 ? 3 : r >= 0.25 ? 2 : 1;
+      reward = Math.round(150 + L.n * 25 + stars * 30);
+    } else {
+      stars = 1 + (L.earned >= L.bill * 1.35 ? 1 : 0) + (L.earned >= L.bill * 1.8 ? 1 : 0);
+      reward = Math.round(25 + L.n * 10 + (L.earned - L.bill) * 0.5 + stars * 10);
+    }
     S.level = Math.max(S.level, L.n + 1); S.best = Math.max(S.best, L.n);
+    S.stars[L.n] = Math.max(S.stars[L.n] | 0, stars);
+    track('wins', 1); if (L.isBoss) track('bosses', 1);
     sfx.win();
   } else {
     reward = Math.round(L.earned * 0.4); sfx.lose();
   }
   S.coins += reward; save();
-  lastResult = { win, n: L.n };
-  $('#resTitle').textContent = win ? '¡Cuenta pagada!' : 'No alcanzó...';
+  let extra = '';
+  if (win && stageIndex(L.n + 1) !== stageIndex(L.n)) extra = `\nNuevo escenario: ${STAGES[stageIndex(L.n + 1)].name}`;
+  $('#resTitle').textContent = win ? (L.isBoss ? '¡Jefe derrotado!' : '¡Cuenta pagada!') : (L.isBoss ? 'El jefe ganó...' : 'No alcanzó...');
   $('#resStars').textContent = win ? '⭐'.repeat(stars) + '☆'.repeat(3 - stars) : '😿';
-  $('#resText').textContent = `Juntaste $${L.earned} de $${L.bill}.`;
+  $('#resText').textContent = (L.isBoss ? (win ? `Lo derrotaste con ${Math.ceil(L.timeLeft)} s de sobra.` : 'Se acabó el tiempo.') : `Juntaste $${L.earned} de $${L.bill}.`) + extra;
   $('#resReward').textContent = `Recompensa: +💰 ${reward}`;
   $('#btnNext').classList.toggle('hidden', !win);
   showPanel('result');
@@ -588,11 +931,12 @@ canvas.addEventListener('pointerdown', (e) => {
   if (state !== 'play' || paused) return;
   e.preventDefault();
   if (stamina < ST.cost) {
-    staminaFlash = 0.3; sfx.tired();
+    sfx.tired();
     const s = $('.stam'); s.classList.remove('tired'); void s.offsetWidth; s.classList.add('tired');
     return;
   }
   stamina -= ST.cost;
+  track('hits', 1);
   ndc.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
   if (!raycaster.ray.intersectPlane(plane, hitPt)) return;
@@ -600,22 +944,31 @@ canvas.addEventListener('pointerdown', (e) => {
   swingHammer(hitPt.clone());
 }, { passive: false });
 
-$('#btnPlay').onclick = () => { audio(); startLevel(S.level); };
+function goMenu() { state = 'menu'; paused = false; menuLevel = S.level; clearAll(); L = levelCfg(menuLevel); L.timeLeft = L.time; L.earned = 0; L.paid = false; refreshMenu(); showPanel('menu'); }
+$('#btnPlay').onclick = () => { audio(); startLevel(menuLevel); };
+$('#lvPrev').onclick = () => { menuLevel = Math.max(1, menuLevel - 1); refreshMenu(); };
+$('#lvNext').onclick = () => { menuLevel = Math.min(S.level, menuLevel + 1); refreshMenu(); };
 $('#btnShop').onclick = () => { prevPanel = 'menu'; renderShop(); showPanel('shop'); };
 $('#btnResShop').onclick = () => { prevPanel = 'result'; renderShop(); showPanel('shop'); };
 $('#btnShopBack').onclick = () => { if (prevPanel === 'result') showPanel('result'); else { refreshMenu(); showPanel('menu'); } };
+$('#tabUp').onclick = () => { shopTab = 'up'; renderShop(); };
+$('#tabHam').onclick = () => { shopTab = 'ham'; renderShop(); };
+$('#btnMissions').onclick = () => { renderMissions(); showPanel('missions'); };
+$('#btnMissBack').onclick = () => { refreshMenu(); showPanel('menu'); };
+$('#tabDaily').onclick = () => { missTab = 'daily'; renderMissions(); };
+$('#tabAch').onclick = () => { missTab = 'ach'; renderMissions(); };
 $('#btnNext').onclick = () => startLevel(Math.min(L.n + 1, S.level));
 $('#btnRetry').onclick = () => startLevel(L.n);
+$('#btnResMenu').onclick = () => goMenu();
 $('#btnMute').onclick = () => { S.muted = !S.muted; save(); refreshMenu(); };
 $('#btnPause').onclick = () => { if (state === 'play') { paused = true; $('#pause').classList.remove('hidden'); } };
 $('#btnResume').onclick = () => { paused = false; $('#pause').classList.add('hidden'); };
-$('#btnQuit').onclick = () => { paused = false; state = 'menu'; clearAll(); L = levelCfg(S.level); L.timeLeft = L.time; L.earned = 0; L.paid = false; refreshMenu(); showPanel('menu'); };
+$('#btnQuit').onclick = () => goMenu();
 document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play' && !paused) { paused = true; $('#pause').classList.remove('hidden'); } });
 
 /* ---------------- Bucle principal ---------------- */
 function updatePigs(dt) {
   for (const p of pigs) {
-    // caída inicial
     if (p.air) {
       p.vy -= 30 * dt; p.pos.y += p.vy * dt;
       if (p.pos.y <= 0) {
@@ -623,15 +976,21 @@ function updatePigs(dt) {
         if (p.vy < -4) { p.vy = -p.vy * 0.3; p.squash = 0.6; } else { p.vy = 0; p.air = false; }
       }
     }
-    // movimiento
+    if (p.isBoss && state === 'play' && !p.air) {
+      p.screamT -= dt;
+      if (p.screamT <= 0) { p.screamT = 9; bossScream(p); }
+      const frac = p.hp / p.maxHp;
+      const ph = frac < 0.25 ? 3 : frac < 0.5 ? 2 : frac < 0.75 ? 1 : 0;
+      if (ph > p.phase) { p.phase = ph; spawnMinions(p, 3); toast(`¡${p.name} llama refuerzos!`, 1400); }
+    }
     let moving = false;
     if (p.wait > 0) p.wait -= dt;
     else {
       const dx = p.target.x - p.pos.x, dz = p.target.z - p.pos.z;
       const d = Math.hypot(dx, dz);
-      if (d < 0.2) { p.wait = rand(0.3, 1.4); p.target.set(rand(-BX, BX), 0, rand(-BZ, BZ)); }
+      if (d < 0.2) { p.wait = p.isBoss ? rand(0.1, 0.6) : rand(0.3, 1.4); p.target.set(rand(-BX, BX), 0, rand(-BZ, BZ)); }
       else {
-        const sp = 1.1 * p.t.speed * L.speedMult;
+        const sp = 1.1 * p.t.speed * L.speedMult * (1 + p.phase * 0.25);
         p.pos.x += (dx / d) * sp * dt; p.pos.z += (dz / d) * sp * dt;
         const want = Math.atan2(dx, dz);
         let da = want - p.angle; da = Math.atan2(Math.sin(da), Math.cos(da));
@@ -639,27 +998,27 @@ function updatePigs(dt) {
         moving = true;
       }
     }
-    // retroceso por golpe
     if (p.kb.lengthSq() > 0.01) { p.pos.x += p.kb.x * dt; p.pos.z += p.kb.z * dt; p.kb.multiplyScalar(Math.max(0, 1 - dt * 6)); }
     p.pos.x = clamp(p.pos.x, -BX, BX); p.pos.z = clamp(p.pos.z, -BZ, BZ);
     p.ph += dt * 9 * p.t.speed;
-    const hop = moving && !p.air ? Math.abs(Math.sin(p.ph)) * 0.1 : 0;
+    const hop = moving && !p.air ? Math.abs(Math.sin(p.ph)) * 0.1 * p.sc : 0;
     if (!p.air) p.pos.y = hop;
     p.group.rotation.y = p.angle;
     p.squash = Math.max(0, p.squash - dt * 4);
     p.group.scale.set(p.sc * (1 + p.squash * 0.25), p.sc * (1 - p.squash * 0.35), p.sc * (1 + p.squash * 0.25));
     p.hitT = Math.max(0, p.hitT - dt * 5);
-    for (const m of p.mats) m.emissive.setRGB(p.hitT * 0.8, p.hitT * 0.8, p.hitT * 0.8);
+    const fl = p.hitT * 0.8 + (p.isBoss && p.phase >= 2 ? 0.12 + Math.sin(time * 8) * 0.08 : 0);
+    for (const m of p.mats) m.emissive.setRGB(fl, p.isBoss && p.phase >= 2 ? fl * 0.4 : fl, p.isBoss && p.phase >= 2 ? fl * 0.4 : fl);
   }
-  // separación
   for (let i = 0; i < pigs.length; i++) for (let j = i + 1; j < pigs.length; j++) {
     const a = pigs[i], b = pigs[j];
     const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z;
     const d = Math.hypot(dx, dz), min = (a.sc + b.sc) * 0.55;
     if (d > 0.001 && d < min) {
       const push = (min - d) * 0.5;
-      a.pos.x -= (dx / d) * push; a.pos.z -= (dz / d) * push;
-      b.pos.x += (dx / d) * push; b.pos.z += (dz / d) * push;
+      const wa = a.isBoss ? 0.15 : 1, wb = b.isBoss ? 0.15 : 1;
+      a.pos.x -= (dx / d) * push * wa; a.pos.z -= (dz / d) * push * wa;
+      b.pos.x += (dx / d) * push * wb; b.pos.z += (dz / d) * push * wb;
     }
   }
 }
@@ -670,11 +1029,15 @@ function update(dt) {
       L.timeLeft -= dt;
       stamina = Math.min(ST.maxSt, stamina + ST.regen * dt);
       if (combo > 0) { comboT -= dt; if (comboT <= 0) combo = 0; }
-      if (L.timeLeft <= 0) { L.timeLeft = 0; endLevel(); }
+      if (L.timeLeft <= 0) { L.timeLeft = 0; endLevel(false); }
     }
     if (state === 'play' || state === 'menu') {
       spawnT -= dt;
-      if (spawnT <= 0) { spawnT = 0.45; if (pigs.length < L.maxPigs) spawnPig(false); }
+      if (spawnT <= 0) {
+        spawnT = L.isBoss ? 2.5 : 0.45;
+        const normal = pigs.filter((p) => !p.isBoss).length;
+        if (normal < L.maxPigs) spawnPig(false);
+      }
     }
     updatePigs(dt);
     for (let i = fxs.length - 1; i >= 0; i--) {
@@ -684,7 +1047,7 @@ function update(dt) {
   shake = Math.max(0, shake - dt * 1.2);
   camera.position.set(camBase.x + rand(-1, 1) * shake, camBase.y + rand(-1, 1) * shake * 0.6, camBase.z + rand(-1, 1) * shake);
   camera.lookAt(0, 0, 0.3);
-  if (state === 'play') updateHud();
+  if (state === 'play' || state === 'ending') updateHud();
 }
 let last = performance.now();
 function loop(now) {
@@ -695,7 +1058,19 @@ function loop(now) {
 }
 
 /* ---------------- Inicio ---------------- */
+function dailyLogin() {
+  const today = dateStr();
+  if (S.lastLogin === today) return;
+  const yest = dateStr(new Date(Date.now() - 864e5));
+  S.streak = S.lastLogin === yest ? S.streak + 1 : 1;
+  S.lastLogin = today;
+  const bonus = 20 * Math.min(S.streak, 7);
+  S.coins += bonus; save();
+  setTimeout(() => toast(`🎁 Bonus diario (día ${S.streak}): +💰 ${bonus}`, 3200), 600);
+}
 resize();
+ensureDaily();
+dailyLogin();
 refreshMenu();
 showPanel('menu');
 for (let i = 0; i < 5; i++) spawnPig(true);
