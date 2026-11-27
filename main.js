@@ -88,9 +88,10 @@ const BOSSES = [
 function levelCfg(n) {
   const c = {
     n,
-    bill: Math.round(45 * Math.pow(1.17, n - 1) + n * 15),
-    time: Math.min(80, 45 + n * 2),
-    maxPigs: Math.min(5 + Math.floor(n / 2), 14),
+    bill: Math.round(70 * Math.pow(1.2, n - 1) + n * 30),
+    time: Math.min(90, 55 + n * 2),
+    maxPigs: Math.min(4 + Math.floor(n / 2), 14),
+    spawnInt: 1.0,
     valueMult: 1 + 0.08 * (n - 1),
     speedMult: Math.min(1.6, 0.9 + 0.03 * n),
     isBoss: n % 5 === 0,
@@ -105,7 +106,7 @@ function levelCfg(n) {
 
 /* Tipos de chanchito (todos originales, procedurales) */
 const TYPES = [
-  { id: 'rosa',     color: 0xf4a3b0, hp: 1, value: 5,   speed: 1.0, scale: 1.0,  minLevel: 1,  w: 10 },
+  { id: 'rosa',     color: 0xf4a3b0, hp: 1, value: 4,  speed: 1.0, scale: 1.0,  minLevel: 1,  w: 10 },
   { id: 'celeste',  color: 0x8fd3f4, hp: 2, value: 12,  speed: 1.1, scale: 1.0,  minLevel: 2,  w: 6, acc: 'bow' },
   { id: 'energia',  color: 0xfff176, hp: 1, value: 10,  speed: 1.2, scale: 0.9,  minLevel: 3,  w: 1.6, acc: 'halo', special: 'energy' },
   { id: 'verde',    color: 0x9be39b, hp: 2, value: 15,  speed: 1.4, scale: 1.0,  minLevel: 3,  w: 6, acc: 'glasses' },
@@ -189,10 +190,54 @@ function claimables() {
 /* ---------------- Audio (sintetizado) ---------------- */
 let actx = null;
 function audio() {
-  if (!actx) { const AC = window.AudioContext || window.webkitAudioContext; if (AC) actx = new AC(); }
+  if (!actx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) { actx = new AC(); startMusic(); }
+  }
   if (actx && actx.state === 'suspended') actx.resume();
   return actx;
 }
+
+/* ---------------- Música tranquila (original, sintetizada) ---------------- */
+const music = { gain: null, timer: null, next: 0, step: 0, boss: false };
+const CHORDS_CALM = [[261.63, 329.63, 392.0], [220.0, 261.63, 329.63], [174.61, 220.0, 261.63], [196.0, 246.94, 293.66]];
+const CHORDS_BOSS = [[220.0, 261.63, 329.63], [174.61, 207.65, 261.63], [196.0, 233.08, 293.66], [164.81, 196.0, 246.94]];
+const ARP = [0, 1, 2, 1, 2, 1, 0, 1];
+function mNote(freq, t, dur, type, vol) {
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(vol, t + Math.min(0.06, dur / 3));
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(music.gain);
+  o.start(t); o.stop(t + dur + 0.05);
+}
+function musicTick() {
+  if (!actx || S.muted || actx.state !== 'running') return;
+  const stepDur = music.boss ? 0.26 : 0.4;
+  if (music.next < actx.currentTime) music.next = actx.currentTime + 0.05;
+  while (music.next < actx.currentTime + 0.5) {
+    const chords = music.boss ? CHORDS_BOSS : CHORDS_CALM;
+    const ch = chords[Math.floor(music.step / 8) % 4];
+    const i = music.step % 8, t = music.next;
+    if (i === 0) {
+      ch.forEach((f) => mNote(f, t, stepDur * 8.5, 'sine', 0.05));
+      mNote(ch[0] / 2, t, stepDur * 4, 'sine', 0.09);
+    }
+    if (i === 4) mNote(ch[0] / 2, t, stepDur * 3, 'sine', 0.06);
+    mNote(ch[ARP[i]] * 2, t, stepDur * 1.6, 'triangle', music.boss ? 0.05 : 0.04);
+    if (i === 6 && !music.boss) mNote(ch[2] * 4, t, stepDur * 2, 'sine', 0.022);
+    music.step++; music.next += stepDur;
+  }
+}
+function startMusic() {
+  if (!actx || music.timer) return;
+  music.gain = actx.createGain();
+  music.gain.gain.value = S.muted ? 0 : 0.7;
+  music.gain.connect(actx.destination);
+  music.timer = setInterval(musicTick, 120);
+}
+function setMusicMuted(m) { if (music.gain) music.gain.gain.value = m ? 0 : 0.7; }
 function tone(freq, dur, type = 'sine', vol = 0.2, slide = 0, delay = 0) {
   if (S.muted) return;
   const a = audio(); if (!a) return;
@@ -236,10 +281,12 @@ const vibrate = (ms) => { try { if (navigator.vibrate) navigator.vibrate(ms); } 
 
 /* ---------------- Escena ---------------- */
 const canvas = $('#c');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+const DPR = window.devicePixelRatio || 1;
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: DPR < 2, powerPreference: 'high-performance' });
+let pixelCap = Math.min(DPR, 1.5);
+renderer.setPixelRatio(pixelCap);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x120c08);
 const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
@@ -603,7 +650,7 @@ function spawnShards(p, n = 12) {
     const s = rand(0.6, 1.5) * p.sc;
     m.scale.set(s, s, s);
     m.position.copy(p.pos); m.position.y += 0.5 * p.sc;
-    m.castShadow = true; scene.add(m);
+    scene.add(m);
     const a = rand(0, Math.PI * 2), sp = rand(2, 5);
     parts.push({ m, v: new THREE.Vector3(Math.cos(a) * sp, rand(3, 7), Math.sin(a) * sp), r: new THREE.Vector3(rand(-8, 8), rand(-8, 8), rand(-8, 8)), s });
   }
@@ -627,7 +674,7 @@ function spawnCoins(pos, n) {
   const list = [];
   for (let i = 0; i < n; i++) {
     const m = new THREE.Mesh(coinGeo, MAT.gold);
-    m.position.copy(pos); m.position.y += 0.6; m.castShadow = true; scene.add(m);
+    m.position.copy(pos); m.position.y += 0.6; scene.add(m);
     const a = rand(0, Math.PI * 2), sp = rand(1, 3);
     list.push({ m, v: new THREE.Vector3(Math.cos(a) * sp, rand(5, 8), Math.sin(a) * sp), delay: rand(0.35, 0.6), t: 0 });
   }
@@ -728,7 +775,7 @@ function doHit(pt) {
 function breakPig(p) {
   combo += 1; comboT = 2;
   track('maxCombo', combo, true);
-  const comboMult = 1 + Math.min(combo - 1, 5) * 0.1;
+  const comboMult = 1 + Math.min(combo - 1, 5) * 0.05;
   const earn = Math.max(1, Math.round(p.t.value * L.valueMult * ST.coinMult * comboMult));
   L.earned += earn;
   track('broken', 1); track('earned', earn);
@@ -753,9 +800,9 @@ function breakPig(p) {
   }
   if (p.isBoss) { bossDown(); return; }
   if (!L.isBoss && !L.paid && L.earned >= L.bill && state === 'play') {
-    L.paid = true; sfx.paid();
+    L.paid = true; state = 'ending'; sfx.paid();
     const st = $('#paidStamp'); st.classList.remove('show'); void st.offsetWidth; st.classList.add('show');
-    toast('¡Cuenta pagada! Seguí rompiendo para ganar más', 2200);
+    setTimeout(() => endLevel(true), 1500);
   }
 }
 function bossDown() {
@@ -852,26 +899,30 @@ function renderMissions() {
   }
 }
 let hudCache = {};
-function setTxt(id, v) { if (hudCache[id] !== v) { hudCache[id] = v; $('#' + id).textContent = v; } }
+const domCache = {};
+const dom = (id) => domCache[id] || (domCache[id] = document.getElementById(id));
+function setTxt(id, v) { if (hudCache[id] !== v) { hudCache[id] = v; dom(id).textContent = v; } }
+function setStyle(id, prop, v) { const k = id + prop; if (hudCache[k] !== v) { hudCache[k] = v; dom(id).style[prop] = v; } }
 function updateHud() {
   const tl = Math.ceil(L.timeLeft);
   setTxt('hTime', `${Math.floor(tl / 60)}:${String(tl % 60).padStart(2, '0')}`);
-  $('#hTime').classList.toggle('low', L.timeLeft <= 10 && state === 'play');
+  dom('hTime').classList.toggle('low', L.timeLeft <= 10 && state === 'play');
   setTxt('hLevel', (L.isBoss ? '👑 ' : '') + 'Nivel ' + L.n);
   setTxt('hCoins', '💰 ' + S.coins);
-  const fill = $('#billFill');
+  const fill = dom('billFill');
   if (L.isBoss) {
     const b = pigs.find((p) => p.isBoss);
     const frac = b ? clamp(b.hp / b.maxHp, 0, 1) : 0;
-    fill.style.width = frac * 100 + '%'; fill.classList.add('boss'); fill.classList.remove('done');
+    setStyle('billFill', 'width', Math.round(frac * 100) + '%'); fill.classList.add('boss'); fill.classList.remove('done');
     setTxt('billTxt', `${L.boss.name}  ${Math.ceil(frac * 100)}%`);
   } else {
     fill.classList.remove('boss');
     setTxt('billTxt', `Cuenta $${L.earned} / $${L.bill}`);
-    fill.style.width = Math.min(100, (L.earned / L.bill) * 100) + '%'; fill.classList.toggle('done', L.paid);
+    setStyle('billFill', 'width', Math.round(Math.min(100, (L.earned / L.bill) * 100)) + '%'); fill.classList.toggle('done', L.paid);
   }
-  const sf = $('#stamFill'); sf.style.width = (stamina / ST.maxSt) * 100 + '%';
-  sf.style.background = stamina / ST.maxSt > 0.5 ? '' : stamina / ST.maxSt > 0.25 ? 'linear-gradient(#ffe066,#e0a800)' : 'linear-gradient(#ff8080,#d12f2f)';
+  const sfr = stamina / ST.maxSt;
+  setStyle('stamFill', 'width', Math.round(sfr * 100) + '%');
+  setStyle('stamFill', 'background', sfr > 0.5 ? '' : sfr > 0.25 ? 'linear-gradient(#ffe066,#e0a800)' : 'linear-gradient(#ff8080,#d12f2f)');
   setTxt('stamTxt', `Estamina ${Math.floor(stamina)}/${ST.maxSt}`);
   setTxt('combo', combo >= 2 ? `COMBO x${combo}` : '');
 }
@@ -882,6 +933,7 @@ function startLevel(n) {
   L = levelCfg(n); L.timeLeft = L.time; L.earned = 0; L.paid = false;
   ST = getStats(); stamina = ST.maxSt; combo = 0; comboT = 0; spawnT = 0; paused = false;
   state = 'play'; hudCache = {};
+  music.boss = L.isBoss;
   applyStage(n);
   $('#paidStamp').classList.remove('show');
   for (let i = 0; i < Math.min(3, L.maxPigs); i++) spawnPig(true);
@@ -892,7 +944,7 @@ function startLevel(n) {
 }
 function endLevel(bossWin = false) {
   state = 'result';
-  const win = L.isBoss ? bossWin : L.earned >= L.bill;
+  const win = L.isBoss ? bossWin : (bossWin || L.earned >= L.bill);
   let reward, stars = 0;
   if (win) {
     if (L.isBoss) {
@@ -900,8 +952,9 @@ function endLevel(bossWin = false) {
       stars = r >= 0.5 ? 3 : r >= 0.25 ? 2 : 1;
       reward = Math.round(150 + L.n * 25 + stars * 30);
     } else {
-      stars = 1 + (L.earned >= L.bill * 1.35 ? 1 : 0) + (L.earned >= L.bill * 1.8 ? 1 : 0);
-      reward = Math.round(25 + L.n * 10 + (L.earned - L.bill) * 0.5 + stars * 10);
+      const r = L.timeLeft / L.time;
+      stars = r >= 0.45 ? 3 : r >= 0.2 ? 2 : 1;
+      reward = Math.round(25 + L.n * 10 + L.timeLeft * 1.5 + stars * 10);
     }
     S.level = Math.max(S.level, L.n + 1); S.best = Math.max(S.best, L.n);
     S.stars[L.n] = Math.max(S.stars[L.n] | 0, stars);
@@ -915,7 +968,7 @@ function endLevel(bossWin = false) {
   if (win && stageIndex(L.n + 1) !== stageIndex(L.n)) extra = `\nNuevo escenario: ${STAGES[stageIndex(L.n + 1)].name}`;
   $('#resTitle').textContent = win ? (L.isBoss ? '¡Jefe derrotado!' : '¡Cuenta pagada!') : (L.isBoss ? 'El jefe ganó...' : 'No alcanzó...');
   $('#resStars').textContent = win ? '⭐'.repeat(stars) + '☆'.repeat(3 - stars) : '😿';
-  $('#resText').textContent = (L.isBoss ? (win ? `Lo derrotaste con ${Math.ceil(L.timeLeft)} s de sobra.` : 'Se acabó el tiempo.') : `Juntaste $${L.earned} de $${L.bill}.`) + extra;
+  $('#resText').textContent = (L.isBoss ? (win ? `Lo derrotaste con ${Math.ceil(L.timeLeft)} s de sobra.` : 'Se acabó el tiempo.') : (win ? `Pagaste la cuenta de $${L.bill} con ${Math.ceil(L.timeLeft)} s de sobra.` : `Juntaste $${L.earned} de $${L.bill}.`)) + extra;
   $('#resReward').textContent = `Recompensa: +💰 ${reward}`;
   $('#btnNext').classList.toggle('hidden', !win);
   showPanel('result');
@@ -944,7 +997,7 @@ canvas.addEventListener('pointerdown', (e) => {
   swingHammer(hitPt.clone());
 }, { passive: false });
 
-function goMenu() { state = 'menu'; paused = false; menuLevel = S.level; clearAll(); L = levelCfg(menuLevel); L.timeLeft = L.time; L.earned = 0; L.paid = false; refreshMenu(); showPanel('menu'); }
+function goMenu() { state = 'menu'; paused = false; music.boss = false; menuLevel = S.level; clearAll(); L = levelCfg(menuLevel); L.timeLeft = L.time; L.earned = 0; L.paid = false; refreshMenu(); showPanel('menu'); }
 $('#btnPlay').onclick = () => { audio(); startLevel(menuLevel); };
 $('#lvPrev').onclick = () => { menuLevel = Math.max(1, menuLevel - 1); refreshMenu(); };
 $('#lvNext').onclick = () => { menuLevel = Math.min(S.level, menuLevel + 1); refreshMenu(); };
@@ -960,11 +1013,16 @@ $('#tabAch').onclick = () => { missTab = 'ach'; renderMissions(); };
 $('#btnNext').onclick = () => startLevel(Math.min(L.n + 1, S.level));
 $('#btnRetry').onclick = () => startLevel(L.n);
 $('#btnResMenu').onclick = () => goMenu();
-$('#btnMute').onclick = () => { S.muted = !S.muted; save(); refreshMenu(); };
+$('#btnMute').onclick = () => { audio(); S.muted = !S.muted; setMusicMuted(S.muted); save(); refreshMenu(); };
 $('#btnPause').onclick = () => { if (state === 'play') { paused = true; $('#pause').classList.remove('hidden'); } };
 $('#btnResume').onclick = () => { paused = false; $('#pause').classList.add('hidden'); };
 $('#btnQuit').onclick = () => goMenu();
-document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play' && !paused) { paused = true; $('#pause').classList.remove('hidden'); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (state === 'play' && !paused) { paused = true; $('#pause').classList.remove('hidden'); }
+    if (actx && actx.state === 'running') actx.suspend();
+  } else if (actx && actx.state === 'suspended') actx.resume();
+});
 
 /* ---------------- Bucle principal ---------------- */
 function updatePigs(dt) {
@@ -1034,7 +1092,7 @@ function update(dt) {
     if (state === 'play' || state === 'menu') {
       spawnT -= dt;
       if (spawnT <= 0) {
-        spawnT = L.isBoss ? 2.5 : 0.45;
+        spawnT = L.isBoss ? 2.5 : L.spawnInt;
         const normal = pigs.filter((p) => !p.isBoss).length;
         if (normal < L.maxPigs) spawnPig(false);
       }
@@ -1050,8 +1108,22 @@ function update(dt) {
   if (state === 'play' || state === 'ending') updateHud();
 }
 let last = performance.now();
+let fpsAcc = 0, fpsFrames = 0, quality = 2;
+function adaptQuality(dt) {
+  // Si el celu va lento, baja la calidad automáticamente para ganar FPS
+  fpsAcc += dt; fpsFrames++;
+  if (fpsAcc < 2) return;
+  const fps = fpsFrames / fpsAcc;
+  fpsAcc = 0; fpsFrames = 0;
+  if (fps < 42 && quality > 0 && !paused) {
+    quality--;
+    if (quality === 1) { pixelCap = 1; renderer.setPixelRatio(1); renderer.setSize(window.innerWidth, window.innerHeight, false); }
+    else { renderer.shadowMap.enabled = false; sun.castShadow = false; scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; }); }
+  }
+}
 function loop(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  adaptQuality(dt);
   update(dt);
   renderer.render(scene, camera);
   requestAnimationFrame(loop);
