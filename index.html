@@ -19,6 +19,7 @@
   <div class="bill">
     <div class="billBar"><div id="billFill"></div><span id="billTxt">Cuenta $0 / $60</span></div>
   </div>
+  <div id="eventBanner"></div>
   <div id="combo"></div>
   <div id="paidStamp">¡PAGADA!</div>
   <div class="bottom">
@@ -41,20 +42,48 @@
       <button id="lvNext" class="arrow">▶</button>
     </div>
     <button id="btnPlay" class="big green">Jugar</button>
-    <button id="btnShop" class="big">🛒 Tienda</button>
+    <button id="btnShop" class="big">🌳 Maestría</button>
     <button id="btnMissions" class="big">📜 Misiones y logros</button>
     <button id="btnMute" class="small">🔊 Sonido: sí</button>
   </div>
   <div id="credit">Inspirado por elpibesosa</div>
 </div>
 
-<div id="shop" class="panel hidden">
-  <div class="card wide">
-    <h2>Tienda</h2>
-    <div class="wallet" id="shopCoins">💰 0</div>
-    <div class="tabs"><button id="tabUp" class="tab on">Mejoras</button><button id="tabHam" class="tab">Martillos</button></div>
-    <div id="shopList"></div>
-    <button id="btnShopBack" class="big">Volver</button>
+<div id="shop" class="panel hidden mastery-screen">
+  <div class="mastery-top">
+    <div class="mastery-tabs">
+      <button id="tabUp" class="mtab on">Árbol de Maestría</button>
+      <button id="tabHam" class="mtab">Arsenal de Martillos</button>
+    </div>
+    <div class="wallet mastery-wallet" id="shopCoins">$0</div>
+  </div>
+
+  <div id="treeViewport" class="tree-viewport">
+    <div id="treeCanvas" class="tree-canvas">
+      <svg id="treeLines" class="tree-lines"></svg>
+      <div id="treeNodes" class="tree-nodes"></div>
+    </div>
+  </div>
+
+  <div id="nodeInspector" class="node-inspector hidden">
+    <div class="ni-head">
+      <span id="niIcon" class="ni-icon">🔨</span>
+      <div class="ni-titles">
+        <div id="niTitle" class="ni-title">Nodo</div>
+        <div id="niSub" class="ni-sub">Descripción</div>
+      </div>
+      <button id="niClose" class="ni-close">✕</button>
+    </div>
+    <div class="ni-foot">
+      <span id="niStat" class="ni-stat">Nivel 0/5</span>
+      <button id="niAction" class="ni-btn">Desbloquear</button>
+    </div>
+  </div>
+
+  <div class="mastery-bottom">
+    <button id="btnShopBack" class="mfoot-btn">Menú</button>
+    <button id="btnResetTree" class="mfoot-btn danger">Reiniciar Maestría</button>
+    <button id="btnMasteryPlay" class="mfoot-btn go">Continuar</button>
   </div>
 </div>
 
@@ -76,7 +105,7 @@
     <div class="reward" id="resReward"></div>
     <button id="btnNext" class="big green">Siguiente nivel</button>
     <button id="btnRetry" class="big">Reintentar</button>
-    <button id="btnResShop" class="big">🛒 Tienda</button>
+    <button id="btnResShop" class="big">🌳 Maestría</button>
     <button id="btnResMenu" class="big">🏠 Menú</button>
   </div>
 </div>
