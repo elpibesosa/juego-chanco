@@ -1332,6 +1332,68 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 
+/* ---------------- Marca y pantalla de inicio ---------------- */
+function installBranding() {
+  const logoUrl = new URL('./logo_chanchitos.png', import.meta.url).href;
+  document.title = 'A ROMPER CHANCHITOS';
+
+  // Icono de la pestaña del navegador.
+  let favicon = document.querySelector('link[rel~="icon"]');
+  if (!favicon) {
+    favicon = document.createElement('link');
+    favicon.rel = 'icon';
+    document.head.appendChild(favicon);
+  }
+  favicon.type = 'image/png';
+  favicon.href = logoUrl;
+
+  // Estilos aislados para no alterar la interfaz ni la jugabilidad.
+  if (!document.getElementById('chanchitosBrandStyles')) {
+    const style = document.createElement('style');
+    style.id = 'chanchitosBrandStyles';
+    style.textContent = `
+      #chanchitosStartScreen{position:fixed;inset:0;z-index:20000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(14px,3vh,26px);padding:18px 16px calc(22px + env(safe-area-inset-bottom));box-sizing:border-box;background:radial-gradient(ellipse at 50% 38%,rgba(112,48,25,.42),transparent 58%),linear-gradient(160deg,#080a12 0%,#21130e 55%,#08090e 100%);}
+      #chanchitosStartScreen .chs-logo{display:block;width:min(92vw,560px);max-height:70vh;object-fit:contain;filter:drop-shadow(0 18px 34px rgba(0,0,0,.6));animation:chsLogoIn .75s cubic-bezier(.2,.8,.2,1) both;}
+      #chanchitosStartScreen .chs-start{border:2px solid #ffe08a;border-radius:16px;padding:15px 34px;min-width:min(78vw,300px);background:linear-gradient(180deg,#ffdc65,#f39b22);color:#351707;font:1000 18px/1 system-ui,sans-serif;letter-spacing:1.5px;box-shadow:0 7px 0 #8c4315,0 12px 30px #ff9b2844;cursor:pointer;touch-action:manipulation;}
+      #chanchitosStartScreen .chs-start:active{transform:translateY(4px);box-shadow:0 3px 0 #8c4315,0 7px 18px #ff9b2844;}
+      #chanchitosStartScreen .chs-hint{color:#f8dcae;font:700 11px system-ui,sans-serif;letter-spacing:2px;text-transform:uppercase;opacity:.78;}
+      #menu .chs-menu-logo{display:block;width:min(72%,340px);max-height:190px;object-fit:contain;margin:0 auto 8px;filter:drop-shadow(0 7px 16px rgba(0,0,0,.45));}
+      @keyframes chsLogoIn{from{opacity:0;transform:translateY(18px) scale(.96)}to{opacity:1;transform:translateY(0) scale(1)}}
+      @media(orientation:landscape){#chanchitosStartScreen{gap:8px}#chanchitosStartScreen .chs-logo{width:min(55vw,430px);max-height:62vh}#chanchitosStartScreen .chs-start{padding:12px 28px}}
+      @media(prefers-reduced-motion:reduce){#chanchitosStartScreen .chs-logo{animation:none}}
+    `;
+    document.head.appendChild(style);
+  }
+
+  // El mismo arte aparece en el menú principal como identidad del juego.
+  const menu = document.getElementById('menu');
+  if (menu && !menu.querySelector('.chs-menu-logo')) {
+    const menuLogo = document.createElement('img');
+    menuLogo.className = 'chs-menu-logo';
+    menuLogo.src = logoUrl;
+    menuLogo.alt = 'A Romper Chanchitos';
+    menuLogo.decoding = 'async';
+    menu.prepend(menuLogo);
+  }
+
+  // Pantalla inicial independiente: al continuar se muestra el menú habitual.
+  if (!document.getElementById('chanchitosStartScreen')) {
+    const screen = document.createElement('section');
+    screen.id = 'chanchitosStartScreen';
+    screen.setAttribute('aria-label', 'Pantalla de inicio de A Romper Chanchitos');
+    screen.innerHTML = '<img class="chs-logo" alt="A Romper Chanchitos" /><button class="chs-start" type="button">JUGAR</button><div class="chs-hint">Prepará el martillo</div>';
+    screen.querySelector('img').src = logoUrl;
+    screen.querySelector('button').addEventListener('click', () => {
+      audio();
+      screen.style.display = 'none';
+      state = 'menu';
+      refreshMenu();
+      showPanel('menu');
+    });
+    document.body.appendChild(screen);
+  }
+}
+
 /* ---------------- Inicio ---------------- */
 function dailyLogin() {
   const today = dateStr();
@@ -1349,4 +1411,5 @@ dailyLogin();
 refreshMenu();
 showPanel('menu');
 for (let i = 0; i < 5; i++) spawnPig(true);
+installBranding();
 requestAnimationFrame(loop);
