@@ -35,18 +35,35 @@
     <h1>A Romper<br />Chanchitos</h1>
     <p class="sub">Rompé las alcancías y pagá las cuentas antes de que se acabe el tiempo.</p>
     <div class="stats" id="menuInfo"></div>
+    <div class="lvsel">
+      <button id="lvPrev" class="arrow">◀</button>
+      <div class="lvtxt"><div id="lvLabel">Nivel 1</div><small id="lvSub"></small></div>
+      <button id="lvNext" class="arrow">▶</button>
+    </div>
     <button id="btnPlay" class="big green">Jugar</button>
-    <button id="btnShop" class="big">🛒 Tienda de mejoras</button>
+    <button id="btnShop" class="big">🛒 Tienda</button>
+    <button id="btnMissions" class="big">📜 Misiones y logros</button>
     <button id="btnMute" class="small">🔊 Sonido: sí</button>
   </div>
 </div>
 
 <div id="shop" class="panel hidden">
   <div class="card wide">
-    <h2>Tienda de mejoras</h2>
+    <h2>Tienda</h2>
     <div class="wallet" id="shopCoins">💰 0</div>
+    <div class="tabs"><button id="tabUp" class="tab on">Mejoras</button><button id="tabHam" class="tab">Martillos</button></div>
     <div id="shopList"></div>
     <button id="btnShopBack" class="big">Volver</button>
+  </div>
+</div>
+
+<div id="missions" class="panel hidden">
+  <div class="card wide">
+    <h2>Misiones</h2>
+    <div class="tabs"><button id="tabDaily" class="tab on">Diarias</button><button id="tabAch" class="tab">Logros</button></div>
+    <div class="streak" id="streakInfo"></div>
+    <div id="missList"></div>
+    <button id="btnMissBack" class="big">Volver</button>
   </div>
 </div>
 
@@ -54,11 +71,12 @@
   <div class="card">
     <h2 id="resTitle">¡Cuenta pagada!</h2>
     <div class="stars" id="resStars">⭐⭐⭐</div>
-    <p id="resText"></p>
+    <p id="resText" style="white-space:pre-line"></p>
     <div class="reward" id="resReward"></div>
     <button id="btnNext" class="big green">Siguiente nivel</button>
     <button id="btnRetry" class="big">Reintentar</button>
     <button id="btnResShop" class="big">🛒 Tienda</button>
+    <button id="btnResMenu" class="big">🏠 Menú</button>
   </div>
 </div>
 
